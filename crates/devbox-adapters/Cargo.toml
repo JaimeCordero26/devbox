@@ -1,0 +1,9 @@
+[package]
+name = "devbox-adapters"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+devbox-core = { path = "../devbox-core" }
+serde.workspace = true
