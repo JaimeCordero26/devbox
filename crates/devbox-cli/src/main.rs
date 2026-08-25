@@ -90,6 +90,11 @@ enum Command {
         proyecto: String,
         rama: Option<String>,
     },
+    /// Tiempo trabajado por proyecto (sesión en vivo + acumulado).
+    Time {
+        /// Proyecto puntual; si se omite, muestra todos.
+        proyecto: Option<String>,
+    },
     /// Uso de espacio en storage y tmpfs.
     Disk,
     /// Limpia metadata huérfana y worktrees ya eliminados en disco.

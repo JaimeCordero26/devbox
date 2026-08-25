@@ -17,6 +17,10 @@ pub struct ProjectMeta {
     /// Worktrees efímeros conocidos (pueden haber desaparecido si tmpfs se
     /// limpió; `clean`/`repair` reconcilian).
     pub worktrees: Vec<WorktreeMeta>,
+    /// Tiempo acumulado de sesiones ya cerradas, en segundos (§18: time
+    /// tracking). Las sesiones abiertas se suman en vivo con `opened_at`.
+    #[serde(default)]
+    pub accumulated_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -93,6 +97,7 @@ pub fn clone(storage: &Storage, url: &str, name: Option<&str>) -> Result<String>
         url: Some(url.to_string()),
         default_branch: default,
         worktrees: Vec::new(),
+        accumulated_secs: 0,
     };
     save_meta(storage, &meta)?;
     Ok(project)
@@ -176,6 +181,11 @@ pub fn discard(storage: &Storage, project: &str, branch: Option<&str>) -> Result
     };
     let wt = storage.worktree_path(project, &branch);
 
+    // Antes de soltar el worktree, contabilizar el tiempo de esta sesión (§18).
+    if let Some(w) = meta.find(&branch) {
+        meta.accumulated_secs += util::now_unix().saturating_sub(w.opened_at);
+    }
+
     if wt.exists() {
         // force: discard borra cambios a propósito.
         git::remove_worktree(&bare, &wt, true)?;
@@ -186,6 +196,55 @@ pub fn discard(storage: &Storage, project: &str, branch: Option<&str>) -> Result
     meta.remove(&branch);
     save_meta(storage, &meta)?;
     Ok(wt)
+}
+
+/// Reporte de tiempo trabajado por proyecto (§18: time tracking).
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct TimeReport {
+    pub project: String,
+    /// Segundos de sesiones abiertas ahora mismo (now - opened_at por worktree vivo).
+    pub live_secs: u64,
+    /// Segundos acumulados de sesiones ya cerradas/descartadas.
+    pub accumulated_secs: u64,
+    /// Total = vivo + acumulado.
+    pub total_secs: u64,
+    /// Worktrees abiertos ahora mismo.
+    pub open_worktrees: usize,
+}
+
+/// Calcula el reporte de tiempo para un proyecto.
+pub fn time_report(storage: &Storage, project: &str) -> Result<TimeReport> {
+    let meta = load_meta(storage, project)?;
+    let now = util::now_unix();
+    let mut live = 0u64;
+    let mut open = 0usize;
+    for w in &meta.worktrees {
+        if w.path.exists() {
+            open += 1;
+            live += now.saturating_sub(w.opened_at);
+        }
+    }
+    Ok(TimeReport {
+        project: project.to_string(),
+        live_secs: live,
+        accumulated_secs: meta.accumulated_secs,
+        total_secs: live + meta.accumulated_secs,
+        open_worktrees: open,
+    })
+}
+
+/// Formatea segundos como `Xh Ym Zs` compacto.
+pub fn fmt_duration(secs: u64) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    if h > 0 {
+        format!("{h}h {m}m {s}s")
+    } else if m > 0 {
+        format!("{m}m {s}s")
+    } else {
+        format!("{s}s")
+    }
 }
 
 /// Resultado de `status` de un proyecto/rama.

@@ -31,6 +31,7 @@ pub fn dispatch(cmd: &Command, storage_flag: Option<&str>, json: bool, yes: bool
         Command::Discard { proyecto, rama } => {
             cmd_discard(storage_flag, json, yes, proyecto, rama.as_deref())
         }
+        Command::Time { proyecto } => cmd_time(storage_flag, json, proyecto.as_deref()),
         Command::Disk => cmd_disk(storage_flag, json),
         Command::Clean => cmd_clean(storage_flag, json),
         Command::Repair => cmd_repair(storage_flag, json),
@@ -410,6 +411,43 @@ fn cmd_discard(
     )?;
     let wt = project::discard(&storage, project, branch)?;
     ok_msg(json, &format!("working tree descartado: {}", wt.display()));
+    Ok(())
+}
+
+// --- time -------------------------------------------------------------------
+
+fn cmd_time(storage_flag: Option<&str>, json: bool, project: Option<&str>) -> Result<()> {
+    let storage = open_storage(storage_flag)?;
+    let projects = match project {
+        Some(p) => vec![p.to_string()],
+        None => storage.list_projects()?,
+    };
+    let mut reports = Vec::new();
+    for p in &projects {
+        reports.push(project::time_report(&storage, p)?);
+    }
+    let grand: u64 = reports.iter().map(|r| r.total_secs).sum();
+    emit(
+        json,
+        json!({ "ok": true, "total_secs": grand, "projects": reports }),
+        || {
+            if reports.is_empty() {
+                println!("No hay proyectos.");
+                return;
+            }
+            for r in &reports {
+                let live = if r.open_worktrees > 0 {
+                    format!(" (en vivo {}, {} worktree abiertos)", project::fmt_duration(r.live_secs), r.open_worktrees)
+                } else {
+                    String::new()
+                };
+                println!("● {:<20} {}{}", r.project, project::fmt_duration(r.total_secs), live);
+            }
+            if reports.len() > 1 {
+                println!("  total: {}", project::fmt_duration(grand));
+            }
+        },
+    );
     Ok(())
 }
 
